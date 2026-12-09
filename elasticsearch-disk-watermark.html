@@ -1,0 +1,51 @@
+<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>磁碟明明還有空間，Elasticsearch 為什麼不分配 Shard？ | Elastic 維運誌</title><meta name="description" content="用 Hot tier 還剩 120 GB 卻無法分配副本的情境，說明如何判讀 Elasticsearch 磁碟水位、disk_threshold 和 max_headroom。"><meta name="robots" content="index,follow">
+<link rel="canonical" href="https://omagas.github.io/elastic-ops-notes/elasticsearch-disk-watermark.html"><link rel="stylesheet" href="./style.css"><link rel="icon" href="./mark.svg" type="image/svg+xml">
+<meta property="og:type" content="article"><meta property="og:title" content="磁碟明明還有空間，Elasticsearch 為什麼不分配 Shard？"><meta property="og:description" content="用 Hot tier 還剩 120 GB 卻無法分配副本的情境，說明如何判讀 Elasticsearch 磁碟水位、disk_threshold 和 max_headroom。"><meta property="og:url" content="https://omagas.github.io/elastic-ops-notes/elasticsearch-disk-watermark.html"><meta property="og:image" content="https://omagas.github.io/elastic-ops-notes/disk-watermark-doodle.png"><meta property="og:locale" content="zh_TW"><meta property="og:site_name" content="Elastic 維運誌"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "磁碟明明還有空間，Elasticsearch 為什麼不分配 Shard？", "description": "用 Hot tier 還剩 120 GB 卻無法分配副本的情境，說明如何判讀 Elasticsearch 磁碟水位、disk_threshold 和 max_headroom。", "url": "https://omagas.github.io/elastic-ops-notes/elasticsearch-disk-watermark.html", "mainEntityOfPage": "https://omagas.github.io/elastic-ops-notes/elasticsearch-disk-watermark.html", "datePublished": "2026-12-09", "inLanguage": "zh-Hant-TW", "image": ["https://omagas.github.io/elastic-ops-notes/disk-watermark-doodle.png"], "citation": ["https://www.elastic.co/docs/troubleshoot/elasticsearch/fix-watermark-errors"]}</script><style>.table{width:100%;border-collapse:collapse;margin:1em 0}.table th,.table td{padding:.55em .7em;border-bottom:1px solid #cee0d6;text-align:left;vertical-align:top}.table th{background:#e1eee4}.table :is(td,th):first-child{min-width:6.3em}.source{margin-top:1.65rem}.table-wrap{overflow:auto}.prose a{overflow-wrap:anywhere}</style></head>
+<body><a class="skip" href="#main">跳到主要內容</a><header class="top"><div class="wrap nav"><a class="brand" href="./"><img width="34" height="34" src="./mark.svg" alt="">Elastic 維運誌</a></div></header>
+<main id="main" class="wrap"><div class="innerhero"><p class="eyebrow">維運小知識 #02｜磁碟水位</p><h1>磁碟明明還有空間，Elasticsearch 為什麼不分配 Shard？</h1></div><div class="articlegrid"><article class="prose">
+
+
+
+<p class="lead">Hot tier 還剩 120 GB，叢集卻亮黃燈，replica shard 一直是 <code>UNASSIGNED</code>。先別看整個叢集的剩餘容量：要問的是，<strong>有資格接這顆 shard 的節點，還剩多少空間？</strong></p>
+<figure class="postfigure"><img src="./disk-watermark-doodle.png" width="1200" height="630" alt="磁碟剩 120 GB，低於應保留的約 150 GB，因此未分配 replica。"><figcaption>示意：1 TB 節點採預設 Low Watermark；數字為模擬資料，以十進位近似。</figcaption></figure>
+<h2 id="diagnose">1. 先確認：真的是磁碟規則擋下來嗎？</h2>
+<p>到 Kibana Dev Tools 先看<strong>各節點</strong>的磁碟，再鎖定一顆未分配的副本。把範例索引與 shard 編號換成你的查詢結果。</p>
+<div class="codewrap terminal-block"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"></span>KIBANA DEV TOOLS</div><pre tabindex="0"><code>GET _cat/allocation?v=true&amp;h=node,shards,disk.percent,disk.avail,disk.total
+
+GET _cluster/allocation/explain?include_disk_info=true
+{
+  "index": "logs-demo-000001",
+  "shard": 0,
+  "primary": false
+}</code></pre></div>
+<p>在 <code>node_allocation_decisions</code> 找到候選節點，查看 <code>deciders</code> 裡是否有 <code>disk_threshold: NO</code>。也要看其他拒絕原因：有空間的 warm 節點，未必符合 hot tier 的分配條件。</p>
+<div class="codewrap terminal-block"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"></span>模擬輸出節錄</div><pre tabindex="0"><code>node_name: hot-02
+decider: disk_threshold  |  decision: NO
+free: 120 GB  |  required free: ~150 GB</code></pre></div><div class="callout"><strong>判斷重點：</strong>先確認「哪些節點有資格」，再比對這些節點的可用磁碟。叢集的總可用空間不能回答這個問題。</div>
+
+
+
+<h2 id="thresholds">2. 水位看的是門檻，不是有沒有歸零</h2>
+<p>預設 <code>low = 85%</code> 指的是<strong>已用比例</strong>。假設節點正好 1 TB，85% 相當於需留約 150 GB。現在只剩 120 GB，也就是已用約 88%，所以即使磁碟還能放下資料，這個節點仍可能拒絕該副本。</p>
+<div class="table-wrap"><table class="table"><thead><tr><th>磁碟水位</th><th>跨過門檻時會發生什麼？</th></tr></thead><tbody>
+<tr><td><code>low</code> · 85%</td><td>通常不再把 shard 分配到該節點。全新索引的 primary 是例外；它的 replica 仍受限制。</td></tr>
+<tr><td><code>high</code> · 90%</td><td>嘗試把 shard 搬離該節點；沒有符合條件的目的地，就搬不出去。</td></tr>
+<tr><td><code>flood_stage</code> · 95%</td><td>對在該節點上有 shard 的索引加寫入封鎖；使用量降到 high watermark 以下後會自動解除。</td></tr>
+</tbody></table></div>
+<p class="small">上表為一般資料節點的預設比例。百分比／比例設定還要看 <code>max_headroom</code>，它<strong>限制所需保留空間的上限</strong>。例如 low 的預設上限是 200 GB；若手動設定了 low 而未設定它的上限，就不能假定仍有這個預設值。以實際設定和 explain 結果為準。</p>
+<div class="codewrap terminal-block"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"></span>KIBANA DEV TOOLS</div><pre tabindex="0"><code>GET _cluster/settings?include_defaults=true&amp;flat_settings=true</code></pre></div>
+<h2 id="recovery">3. 處理完，不只看叢集顏色</h2>
+<ol class="checks">
+<li><strong>先讓同一 tier 有足夠空間。</strong>依既有保留政策退場到期索引，或增大容量／新增符合條件的資料節點。先確認保留與備份要求，不要臨時刪資料。</li>
+<li><strong>不要把調高門檻當成擴容。</strong>空間沒增加，只是讓節點更晚停止接收 shard。寫入量若沒降，仍可能進到寫入封鎖。</li>
+<li><strong>回查原本那顆 shard。</strong>用 <code>GET _cat/shards/logs-demo-000001?v=true</code> 確認該副本回到 <code>STARTED</code>。若仍未分配，再跑 explain 看現在是哪個規則回 <code>NO</code>。</li>
+</ol>
+<div class="callout"><strong>帶走一句：</strong>總容量夠，不代表目標 tier 有合格節點能接手。先找出被哪一條分配規則擋住，再決定要清空間還是補容量。</div>
+<div class="source"><strong>延伸閱讀</strong>
+<p><a href="https://omagas.github.io/elastic-ops-notes/">上一篇：Elasticsearch 叢集亮黃燈，先查什麼？</a></p>
+<p><a href="https://www.elastic.co/docs/troubleshoot/elasticsearch/fix-watermark-errors">Elastic 官方：Watermark errors</a>　｜　<a href="https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/cluster-level-shard-allocation-routing-settings">分配規則與 max_headroom</a>　｜　<a href="https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-allocation-explain">Allocation Explain API</a></p>
+</div>
+
+</article><aside class="aside"><h2>本篇內容</h2><ul><li><a href="#diagnose">確認磁碟分配限制</a></li><li><a href="#thresholds">看懂水位門檻</a></li><li><a href="#recovery">處理後怎麼驗證</a></li></ul></aside></div></main>
+<footer class="foot"><div class="wrap"><span>Elastic 維運誌 · 繁體中文技術專欄</span><span>非 Elastic 官方網站。</span></div></footer></body></html>
