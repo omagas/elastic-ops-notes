@@ -1,0 +1,36 @@
+<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>AutoOps Delay 設 30 分鐘，為什麼沒收到通知？ | Elastic 維運誌</title><meta name="description" content="AutoOps Delay 設 30 分鐘，為什麼看到事件卻沒收到通知？用兩條時間線區分短暫告警、傳送失敗與重複通知。"><meta name="robots" content="index,follow"><link rel="canonical" href="https://omagas.github.io/elastic-ops-notes/autoops-notification-delay.html"><link rel="stylesheet" href="./style.css"><link rel="icon" href="./mark.svg" type="image/svg+xml">
+<meta property="og:type" content="article"><meta property="og:title" content="AutoOps Delay 設 30 分鐘，為什麼沒收到通知？"><meta property="og:description" content="AutoOps Delay 設 30 分鐘，為什麼看到事件卻沒收到通知？用兩條時間線區分短暫告警、傳送失敗與重複通知。"><meta property="og:url" content="https://omagas.github.io/elastic-ops-notes/autoops-notification-delay.html"><meta property="og:image" content="https://omagas.github.io/elastic-ops-notes/autoops-delay-doodle.png"><meta property="og:image:alt" content="AutoOps Delay 時間線：10 點開啟，10:20 關閉則不通知；10:30 仍開啟則符合通知條件。"><meta property="og:image:width" content="660"><meta property="og:image:height" content="350"><meta property="og:locale" content="zh_TW"><meta property="og:site_name" content="Elastic 維運誌"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "AutoOps Delay 設 30 分鐘，為什麼沒收到通知？", "description": "AutoOps Delay 設 30 分鐘，為什麼看到事件卻沒收到通知？用兩條時間線區分短暫告警、傳送失敗與重複通知。", "url": "https://omagas.github.io/elastic-ops-notes/autoops-notification-delay.html", "mainEntityOfPage": "https://omagas.github.io/elastic-ops-notes/autoops-notification-delay.html", "datePublished": "2026-12-09", "inLanguage": "zh-Hant-TW", "image": ["https://omagas.github.io/elastic-ops-notes/autoops-delay-doodle.png"], "citation": ["https://www.elastic.co/docs/deploy-manage/monitor/autoops/ec-autoops-notifications-settings"]}</script><style>.timing{background:#e7f1e5;border:1px solid #c4dfce;border-radius:14px;padding:.45rem .3rem;text-align:center}.timing svg{width:100%;height:auto;display:block}.prose a{overflow-wrap:anywhere}</style></head>
+<body><a class="skip" href="#main">跳到主要內容</a><header class="top"><div class="wrap nav"><a class="brand" href="./"><img width="34" height="34" src="./mark.svg" alt="">Elastic 維運誌</a></div></header>
+<main id="main" class="wrap"><div class="innerhero"><p class="eyebrow">維運小知識 #03｜AutoOps</p><h1>AutoOps Delay 設 30 分鐘，為什麼沒收到通知？</h1></div><div class="articlegrid"><article class="prose"><p class="lead">叢集短暫變紅，AutoOps 畫面查得到事件，Slack 卻一則都沒收到。先別急著重設 Connector：如果事件在 Delay 到期前就關閉，沒收到通知可能正是預期行為。</p>
+<figure class="postfigure"><div class="timing"><svg class="diagram" role="img" aria-label="AutoOps Delay 時間線：10 點開啟，10:20 關閉則不通知；10:30 仍開啟則符合通知條件。" xmlns="http://www.w3.org/2000/svg" width="660" height="165" viewBox="0 0 660 165">
+<g fill="none" stroke="#235f56" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+<path d="M51 40Q134 37 231 40T612 40M51 107Q195 103 321 107T612 107" stroke="#90aa9d" stroke-dasharray="4 6"/>
+<path d="M110 40H305" stroke="#388772"/><path d="M110 107H408" stroke="#b6702d"/><path d="m409 107 12 0m-5-5 5 5-5 5" stroke="#b6702d"/>
+<path d="M405 16v115" stroke="#a58342" stroke-dasharray="4 5"/>
+<circle cx="110" cy="40" r="7" fill="#e7f2e7"/><circle cx="110" cy="107" r="7" fill="#e7f2e7"/>
+<path d="m297 39 6 6 10-13"/>
+<circle cx="405" cy="107" r="7" fill="#f7e6be" stroke="#b6702d"/>
+<path d="M491 109q6-4 6-12 0-10 9-11 9 1 9 11 0 8 7 12zM501 113q5 8 11 0" stroke="#a46226"/>
+</g><g fill="#244e45" font-family="Noto Sans CJK TC" font-weight="700" font-size="15" text-anchor="middle">
+<text x="110" y="65">10:00 開啟</text><text x="304" y="65">10:20 關閉</text><text x="531" y="46">不通知</text>
+<text x="408" y="22" font-size="13">30 分鐘門檻</text>
+<text x="110" y="135">10:00 開啟</text><text x="405" y="135">10:30 仍開啟</text><text x="566" y="110" fill="#875019">符合通知條件</text>
+</g></svg>
+</div><figcaption>同一個篩選器、單一事件；等待窗內關閉和持續開啟的兩種結果。</figcaption></figure>
+<h2 id="event-and-notification">1. 開了事件，不代表通知已送出</h2>
+<p>Delay 設在 <strong>通知篩選器（notification filter）</strong>，不是偵測規則。AutoOps 可以先記錄事件，再依篩選器決定是否通知。Elastic 文件說明：如果這個篩選器匹配的事件在等待時間內全都關閉，就不會送出通知。</p>
+<p>假設只匹配到一個事件，且部署、事件類型和 Connector 都設定正確：</p>
+<ul><li><strong>10:00 開啟 → 10:20 關閉。</strong> 事件撐不到 30 分鐘，所以這個篩選器不會通知。</li><li><strong>10:00 開啟 → 到 10:30 仍開啟。</strong> 事件符合延遲通知條件，AutoOps 會送出通知；Slack 實際收件時間還要看 Connector 的傳送結果。</li></ul>
+<p>設成 30 分鐘不是「30 分鐘查一次」，也不是「每 30 分鐘再提醒一次」。</p>
+<h2 id="repeat-notifications">2. Delay 會不會擋住重複通知？</h2>
+<p>官方文件有說明延後通知和短暫事件如何被略過，但沒有明訂同一個長時間未關閉的事件，會不會重送或隔多久重送。所以不能把 Delay 當成 cooldown，也不能保證「六小時內只通知一次」。</p>
+<p>如果 Slack 出現兩則同名告警，先比對 <strong>部署、事件連結、開啟時間和狀態</strong>。同名但開啟時間不同，可能是另一個事件；一則開啟、一則關閉，也不等於重送同一則開啟通知。</p>
+<h2 id="troubleshoot">3. 沒收到時，從哪裡查？</h2>
+<ol><li><strong>查事件時間線。</strong> 看 Opened／Closed，確認有沒有在等待窗內結束。</li><li><strong>查 Filter settings。</strong> 核對 deployment、Included Events／Excluded Events、Delay 和 Connector。</li><li><strong>查 Notifications report。</strong> <code>Event closed before notification sent</code> 是事件先結束；<code>Notification failed to send</code> 才往傳送失敗查。若顯示 <code>Notification sent</code>，但 Slack 沒看到，再核對送往哪個目的地。</li></ol>
+<p class="callout"><strong>維運建議：</strong> 把不能等的告警（例如需要立即處理的叢集 Red）和可容忍短暫波動的事件分開設通知。前者用不延遲的篩選器，後者依值班需求選等待窗；檢查篩選條件是否重疊，別讓同類事件在多個篩選器跑到同一個目的地。</p>
+<ul><li><a href="https://www.elastic.co/docs/deploy-manage/monitor/autoops/ec-autoops-notifications-settings">Elastic 官方：AutoOps 通知設定與報表</a></li><li><a href="https://omagas.github.io/elastic-ops-notes/elasticsearch-disk-watermark.html">上一篇：磁碟明明還有空間，為什麼不分配 Shard？</a></li></ul>
+<div class="codewrap terminal-block"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"></span>AUTOOPS / NOTIFICATION STATUS</div><pre tabindex="0"><code>Event closed before notification sent
+Notification failed to send
+Notification sent</code></pre></div></article><aside class="aside"><h2>本篇內容</h2><ul><li><a href="#event-and-notification">事件與通知的差別</a></li><li><a href="#repeat-notifications">Delay 與重複通知</a></li><li><a href="#troubleshoot">沒收到通知怎麼查</a></li></ul></aside></div></main>
+<footer class="foot"><div class="wrap"><span>Elastic 維運誌 · 繁體中文技術專欄</span><span>非 Elastic 官方網站。</span></div></footer></body></html>
