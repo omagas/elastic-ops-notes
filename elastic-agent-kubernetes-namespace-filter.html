@@ -1,0 +1,46 @@
+<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Elastic Agent 怎麼只收指定的 Kubernetes namespace？ | Elastic 維運誌</title><meta name="description" content="Elastic Agent 如何在來源端篩選 Kubernetes namespace？比較 input／stream condition 與 drop_event，並用 500 筆合成日誌驗證。"><meta name="robots" content="index,follow"><link rel="canonical" href="https://omagas.github.io/elastic-ops-notes/elastic-agent-kubernetes-namespace-filter.html"><link rel="stylesheet" href="./style.css"><link rel="icon" href="./mark.svg" type="image/svg+xml">
+<meta property="og:type" content="article"><meta property="og:title" content="Elastic Agent 怎麼只收指定的 Kubernetes namespace？"><meta property="og:description" content="Elastic Agent 如何在來源端篩選 Kubernetes namespace？比較 input／stream condition 與 drop_event，並用 500 筆合成日誌驗證。"><meta property="og:url" content="https://omagas.github.io/elastic-ops-notes/elastic-agent-kubernetes-namespace-filter.html"><meta property="og:image" content="https://omagas.github.io/elastic-ops-notes/elastic-agent-kubernetes-namespace-filter-doodle.png"><meta property="og:image:alt" content="Elastic Agent 端的 input 與 stream 選擇資料來源，processor 再判斷哪些事件送出。"><meta property="og:image:width" content="660"><meta property="og:image:height" content="350"><meta property="og:locale" content="zh_TW"><meta property="og:site_name" content="Elastic 維運誌"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Elastic Agent 怎麼只收指定的 Kubernetes namespace？", "description": "Elastic Agent 如何在來源端篩選 Kubernetes namespace？比較 input／stream condition 與 drop_event，並用 500 筆合成日誌驗證。", "url": "https://omagas.github.io/elastic-ops-notes/elastic-agent-kubernetes-namespace-filter.html", "mainEntityOfPage": "https://omagas.github.io/elastic-ops-notes/elastic-agent-kubernetes-namespace-filter.html", "datePublished": "2026-12-10", "inLanguage": "zh-Hant-TW", "image": ["https://omagas.github.io/elastic-ops-notes/elastic-agent-kubernetes-namespace-filter-doodle.png"], "citation": ["https://www.elastic.co/docs/reference/fleet/dynamic-input-configuration#conditions"]}</script><style>.timing{background:#e7f1e5;border:1px solid #c4dfce;border-radius:14px;padding:.45rem .3rem;text-align:center}.timing svg{width:100%;height:auto;display:block}.prose a{overflow-wrap:anywhere}.table-scroll{overflow-x:auto;margin:1rem 0}.prose table{width:100%;border-collapse:collapse}.prose th,.prose td{text-align:left;vertical-align:top;border:1px solid #c4dfce;padding:.55rem}.prose th{background:#e7f1e5}</style></head>
+<body><a class="skip" href="#main">跳到主要內容</a><header class="top"><div class="wrap nav"><a class="brand" href="./"><img width="34" height="34" src="./mark.svg" alt="">Elastic 維運誌</a></div></header>
+<main id="main" class="wrap"><div class="innerhero"><p class="eyebrow">維運小知識 #04｜Elastic Agent</p><h1>Elastic Agent 怎麼只收指定的 Kubernetes namespace？</h1></div><div class="articlegrid"><article class="prose"><p class="lead">雲端 Ingest Pipeline 已經在丟不需要的日誌，為什麼 Agent 出站流量還是很大？因為事件抵達 Elasticsearch 後才被丟棄，先前的傳輸已經發生。要減少送出的日誌，可以先在 Elastic Agent 端判斷。第一步是搞清楚：你要控制的是<strong>哪個來源會開啟收集</strong>，還是<strong>已讀取的哪一筆事件要送出</strong>？</p>
+<figure class="postfigure"><div class="timing"><svg class="diagram" role="img" aria-label="Elastic Agent 端的 input 與 stream 選擇資料來源，processor 再判斷哪些事件送出。" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 740 166">
+<rect x="0" y="0" width="740" height="166" rx="18" fill="#e9f1e5"/>
+<g stroke="#1c4c41" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<rect x="38" y="33" width="121" height="68" rx="10" fill="#fbfaf0" transform="rotate(-2 98 67)"/>
+<path d="M53 48l20 1m-20 12l88 1m-88 12l68 1m-68 12l51 1"/>
+<path d="M173 69 q27 3 48 -1m-8 -6l8 6 -8 6"/>
+<rect x="238" y="23" width="158" height="86" rx="13" fill="#f9fcf3" transform="rotate(1 315 66)"/>
+<path d="M257 46l48 1 -18 19v13l-13 5V66z" fill="#b5d9a8"/>
+<path d="M318 51h51m-51 13h38m-38 13h42"/>
+<path d="M407 64q29 4 49 0m-8 -6l8 6 -8 6"/>
+<rect x="475" y="29" width="226" height="76" rx="11" fill="#fbfaf0" transform="rotate(-1 582 66)"/>
+<path d="M493 50h58m-58 13h54m-54 13h58m-58 13h44"/>
+<path d="M572 55h103m-103 13h78m-78 13h87"/>
+<path d="M373 103q18 26 44 27m-8 -6l8 6 -9 5" stroke="#a16d2c" stroke-dasharray="4 5"/>
+<path d="M439 125h30m-25 1l2 23h16l3-23m-16 -3 2-6h10l2 6" stroke="#a16d2c"/>
+</g>
+<g font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="bold" fill="#235b4d">
+<text x="41" y="125">K8s logs</text><text x="249" y="131">Elastic Agent</text><text x="508" y="122">Bulk output</text><text fill="#885919" x="477" y="143">Dropped locally</text>
+</g>
+</svg>
+</div><figcaption>Input／Stream 決定收集來源，Processor 決定哪些事件送出。</figcaption></figure>
+<h2 id="filter-timing">兩種方法，篩選時點不同</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="兩種方法，篩選時點不同"><table><thead><tr><th scope="col">方法</th><th scope="col">何時判斷</th><th scope="col">適用情境</th></tr></thead><tbody><tr><td>Input／Stream 的 <code>condition</code></td><td>Agent 依 Kubernetes provider 等資訊，決定是否套用這個 input 或 stream</td><td>確定只需要特定 namespace，例如只收 <code>app-prod</code></td></tr><tr><td>Processor 的 <code>drop_event</code></td><td>Agent 已讀取事件，送到 output 前逐筆判斷</td><td>想先排除已知的噪音來源，或依日誌等級捨棄事件</td></tr></tbody></table></div>
+<p>注意：<code>condition</code> 也能放在單一 processor 上。在那個層級，它控制的是 <strong>processor 要不要套用</strong>，不等於不收其他日誌。看到 <code>condition</code> 這一行時，要連同縮排和上層設定一起看。<a href="https://www.elastic.co/docs/reference/fleet/dynamic-input-configuration#conditions">Elastic：Variables and conditions</a></p>
+<p>若目標是只收 <code>app-prod</code>，可以在需要限制的 input／stream 設定以下條件。先確認你的 Integration 版本及 Kubernetes provider 有支援這種設定：</p>
+<div class="codewrap terminal-block"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"></span>INPUT / STREAM CONDITION</div><pre tabindex="0"><code class="language-yaml">condition: ${kubernetes.namespace} == &#x27;app-prod&#x27;</code></pre></div>
+<h2 id="drop-event">先試低風險規則：只排除一個已知的測試 namespace</h2>
+<p>以下是放進目標 Integration 的 <strong>Processors</strong> 欄位的範例。它只會丟掉 <code>lab-noise</code> 的事件；如果 <code>kubernetes.namespace</code> 沒有值，就不會命中這條規則。前提是該 Integration 支援 processors，而且 namespace 在 Agent 的處理階段已經存在。<a href="https://www.elastic.co/docs/reference/fleet/drop_event-processor">Elastic：Drop events</a></p>
+<div class="codewrap terminal-block"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"></span>AGENT / DROP EVENT</div><pre tabindex="0"><code class="language-yaml">- drop_event:
+    when:
+      equals:
+        kubernetes.namespace: lab-noise</code></pre></div>
+<p>這條規則會丟掉該 namespace 的所有等級，<strong>包括 ERROR</strong>。別直接把正式 namespace 填進去。若要篩的是 DEBUG，先確認等級在 Agent 階段可讀；如果它在 <code>message</code> 的 JSON 裡，可以先在 Agent 端用 <code>decode_json_fields</code> 解碼，再判斷。若該欄只由 Elasticsearch Ingest Pipeline 產生，Agent 端就讀不到。<a href="https://www.elastic.co/docs/reference/fleet/decode-json-fields">Elastic：Decode JSON fields</a></p>
+<h2 id="local-test">500 筆合成日誌，實際送出多少？</h2>
+<p>用 Elastic Agent 9.4.3 standalone 將同一批合成資料送到本機測試接收器。下表的組合測試同時使用 namespace 白名單與 DEBUG 規則，不是只套用上一段單一範例。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="500 筆合成日誌，實際送出多少？"><table><thead><tr><th scope="col">測試組</th><th scope="col">Agent 送出</th><th scope="col">接收端保留</th></tr></thead><tbody><tr><td>不篩選</td><td>500</td><td>500</td></tr><tr><td>地端先篩 namespace ＋ DEBUG</td><td>325</td><td>325</td></tr><tr><td>接收後才篩（模型）</td><td>500</td><td>325</td></tr></tbody></table></div>
+<p>兩種篩法留下的 325 個事件 ID 一樣，但地端先篩少送了 <strong>175 筆（35%）</strong>；壓縮後的 Bulk 請求內容從 147,189 B 降至 94,170 B，減少約 <strong>36%</strong>。這是本機測試，沒有寫入 Elasticsearch 或 Elastic Cloud，也不是 GKE 實際流量、CPU 或費用的節省比例。</p>
+<h2 id="rollout">上線前，別只看 YAML</h2>
+<p>在獨立 Fleet 測試 Policy 先跑 namespace-only。確認生效 YAML 後，再從兩個 namespace 各送一筆帶唯一 ID 的日誌：<strong>應保留的要查得到，排除的要查不到</strong>。另外拿一筆缺 metadata 的合成事件驗證不會誤丟，並核對應保留的 ERROR。最後才加 DEBUG 規則，量 Agent CPU、記憶體與出站流量。</p>
+<p><strong>判斷原則：要控制收哪些來源，用 input／stream condition；要控制送哪些事件，用 processor。兩者都先驗證應保留的資料沒有消失。</strong></p></article><aside class="aside"><h2>本篇內容</h2><ul><li><a href="#filter-timing">兩種方法，篩選時點不同</a></li><li><a href="#drop-event">先試低風險規則：只排除一個已知的測試 namespace</a></li><li><a href="#local-test">500 筆合成日誌，實際送出多少？</a></li><li><a href="#rollout">上線前，別只看 YAML</a></li></ul></aside></div></main>
+<footer class="foot"><div class="wrap"><span>Elastic 維運誌 · 繁體中文技術專欄</span><span>非 Elastic 官方網站。</span></div></footer></body></html>
