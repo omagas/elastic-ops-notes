@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Agent 明明是 Healthy，為什麼在 Fleet 一下出現、一下消失？ | Elastic 維運誌</title><meta name="description" content="複製已註冊的 Elastic Agent 可能讓兩台 VM 共用同一個 Agent ID。本文說明如何驗證、保住原機並修正 Golden Image。"><meta name="robots" content="index,follow"><link rel="canonical" href="https://omagas.github.io/elastic-ops-notes/elastic-agent-fleet-duplicate-id.html"><link rel="stylesheet" href="./style.css"><link rel="icon" href="./mark.svg" type="image/svg+xml">
+<meta property="og:type" content="article"><meta property="og:title" content="Agent 明明是 Healthy，為什麼在 Fleet 一下出現、一下消失？"><meta property="og:description" content="複製已註冊的 Elastic Agent 可能讓兩台 VM 共用同一個 Agent ID。本文說明如何驗證、保住原機並修正 Golden Image。"><meta property="og:url" content="https://omagas.github.io/elastic-ops-notes/elastic-agent-fleet-duplicate-id.html"><meta property="og:image" content="https://omagas.github.io/elastic-ops-notes/elastic-agent-fleet-duplicate-id-doodle.png"><meta property="og:image:alt" content="兩台 VM 使用相同 Agent ID，Fleet 只顯示同一筆紀錄。"><meta property="og:image:width" content="660"><meta property="og:image:height" content="350"><meta property="og:locale" content="zh_TW"><meta property="og:site_name" content="Elastic 維運誌"><meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "Agent 明明是 Healthy，為什麼在 Fleet 一下出現、一下消失？", "description": "複製已註冊的 Elastic Agent 可能讓兩台 VM 共用同一個 Agent ID。本文說明如何驗證、保住原機並修正 Golden Image。", "url": "https://omagas.github.io/elastic-ops-notes/elastic-agent-fleet-duplicate-id.html", "mainEntityOfPage": "https://omagas.github.io/elastic-ops-notes/elastic-agent-fleet-duplicate-id.html", "datePublished": "2026-12-15", "inLanguage": "zh-Hant-TW", "image": ["https://omagas.github.io/elastic-ops-notes/elastic-agent-fleet-duplicate-id-doodle.png"], "citation": ["https://www.elastic.co/docs/reference/fleet/agent-command-reference"]}</script><style>.timing{background:#e7f1e5;border:1px solid #c4dfce;border-radius:14px;padding:.45rem .3rem;text-align:center}.timing svg{width:100%;height:auto;display:block}.prose a{overflow-wrap:anywhere}.table-scroll{overflow-x:auto;margin:1rem 0}.prose table{width:100%;border-collapse:collapse}.prose th,.prose td{text-align:left;vertical-align:top;border:1px solid #c4dfce;padding:.55rem}.prose th{background:#e7f1e5}</style></head>
+<body><a class="skip" href="#main">跳到主要內容</a><header class="top"><div class="wrap nav"><a class="brand" href="./"><img width="34" height="34" src="./mark.svg" alt="">Elastic 維運誌</a></div></header>
+<main id="main" class="wrap"><div class="innerhero"><p class="eyebrow">維運小知識 #05｜Fleet × VM 複製</p><h1>Agent 明明是 Healthy，為什麼在 Fleet 一下出現、一下消失？</h1></div><div class="articlegrid"><article class="prose"><p class="lead">GCP VM 擴容後，新主機上的 <code>elastic-agent status</code> 顯示 <code>HEALTHY</code>，但在 Kibana Fleet 用 hostname 搜尋時，它一下出現、一下消失。若 VM 是從已註冊的映像檔建立，先比對原機與複製機的 Agent ID。<strong>兩台主機可以各自顯示 Healthy，卻在 Fleet 共用同一筆紀錄。</strong></p>
+<figure class="postfigure"><div class="timing"><svg class="diagram" role="img" aria-label="兩台 VM 使用相同 Agent ID，Fleet 只顯示同一筆紀錄。" xmlns="http://www.w3.org/2000/svg" width="740" height="162" viewBox="0 0 740 162">
+<rect x="1" y="1" width="738" height="160" rx="14" fill="#eaf3e9" stroke="#abcbbd" stroke-width="2"/>
+<g stroke="#247666" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="#fbfbf3">
+<path d="M41 30L216 28Q225 29 225 39L224 65Q223 75 214 75L43 76Q35 75 35 66L34 42Q34 31 41 30Z"/>
+<path d="M42 88L213 87Q224 86 224 98L225 123Q225 135 213 136L42 137Q34 136 34 127L35 100Q34 88 42 88Z"/>
+<path d="M501 29L678 30Q692 29 693 43L692 123Q692 136 680 136L503 135Q490 134 490 123L490 42Q491 30 501 29Z"/>
+<path d="M225 52Q344 49 477 76M225 111Q347 119 477 90M466 68l12 8-13 4m0 3 13 7-10 10" fill="none"/>
+</g>
+<g fill="#3c947c"><circle cx="57" cy="52" r="5"/><circle cx="57" cy="112" r="5"/></g>
+<rect x="511" y="70" width="160" height="35" rx="8" fill="#fbe6ad"/>
+<g font-family="DejaVu Sans" fill="#214b46">
+<text x="73" y="57" font-size="14" font-weight="700">VM A  /  ID-123</text><text x="73" y="117" font-size="14" font-weight="700">VM B  /  ID-123</text>
+<text x="512" y="57" font-size="15" font-weight="700">FLEET: ONE RECORD</text><text x="520" y="92" font-size="13">hostname: A or B</text>
+<text x="285" y="91" font-size="16" font-weight="700">Same Agent ID</text>
+</g></svg>
+</div><figcaption>兩台主機的 Agent ID 一樣，Fleet 的單筆紀錄會隨最近一次回報更新。</figcaption></figure>
+<h2 id="identity-collision">01｜不是離線，是同一筆紀錄換了主機名</h2>
+<p>Elastic 支援案例指出，複製已註冊的主機會連同本機註冊狀態一起複製，包括 <code>elastic_agent.id</code>。Fleet 依 Agent ID 辨識 Agent。同一個 ID 的主機輪流回報時，最近回報的主機中繼資料會更新同一筆紀錄。用 hostname 篩選時，另一台就像消失了。</p>
+<div class="codewrap terminal-block"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"></span>AGENT CHECK-IN TRACE</div><pre tabindex="0"><code class="language-http">Example: one Agent ID, two hosts
+A check-in  -&gt; ID-123 / host-a  -&gt; host-a found
+B check-in  -&gt; ID-123 / host-b  -&gt; host-a not found
+A check-in  -&gt; ID-123 / host-a  -&gt; host-a found again</code></pre></div>
+<h2 id="verify-agent-id">02｜先按 ID 查，不要只查 hostname</h2>
+<p>在兩台主機上各執行 <code>hostname</code> 和 <code>sudo elastic-agent status --output json</code>，記下主機名稱、Agent ID 和採樣時間。CLI 的 Healthy 是狀態訊號，無法證明 ID 唯一。</p>
+<p>接著在 Kibana Fleet 用 Agent ID 核對，或重複呼叫下列唯讀 <strong>Kibana API</strong>。重點觀察同一 Agent ID 的主機名稱和最後回報時間。不需要直接查詢或修改 <code>.fleet-agents</code> 系統索引。</p>
+<div class="codewrap terminal-block"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"></span>KIBANA FLEET API</div><pre tabindex="0"><code class="language-http">GET /api/fleet/agents/{agentId}</code></pre></div>
+<p><strong>兩台本機回報相同 ID，且同一筆 Fleet 紀錄的 hostname 隨 check-in 切換</strong>，就是這個案例的判斷依據。如果兩台 ID 不同，回頭查 Fleet 連線、註冊狀態與查詢篩選條件，不要先重裝。</p>
+<h2 id="recover-clones">03｜先保住原機，再處理複製機</h2>
+<ul><li><strong>先停止受影響複製機上的 Agent</strong>，確認原機仍持續回報；同時暫停使用有問題的映像檔擴容。例如在確認為複製機的 Debian/systemd 主機上：</li></ul>
+<div class="codewrap terminal-block"><div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"></span>DEBIAN / CLONE ONLY</div><pre tabindex="0"><code class="language-http">sudo systemctl stop elastic-agent</code></pre></div>
+<p class="callout"><strong>原機仍使用共用 ID 時，不要在 Fleet 對該 ID 執行 Force unenroll。</strong> 這個動作會撤銷該 Agent 的 API 金鑰，可能連原機一起斷線。</p>
+<ul><li>在複製機依原安裝方式清理本機安裝與舊註冊狀態，必要時由乾淨映像重建，再用 Fleet → Add agent 指示註冊。不要把 <code>enroll --force</code> 或手動刪除某個固定目錄當成通用的 ID 重設流程。若不能確認本機卸載會否影響原機，先在隔離環境驗證，或以乾淨映像替換複製機。</li></ul>
+<ul><li><strong>驗收：</strong>原機持續回報；每台新 VM 在 Fleet 有不同 ID，套到預期 Policy，隔幾個 check-in 週期仍可各自查到；若有收集日誌或指標，再確認各台都有新資料進來。</li></ul>
+<h2 id="golden-image">04｜Golden Image 裝程式，第一次開機才註冊</h2>
+<p>映像檔可以預放安裝套件，或依版本與安裝方式預裝 Agent，但不要把已註冊狀態或 enrollment token 封進映像檔。新 VM 第一次開機時，由 startup script 或 cloud-init 向 Secret Manager 取 token，再註冊到對應的 Fleet Policy。腳本要能安全重跑，不要每次重開機都強制註冊。</p>
+<p>Elastic CLI 也支援 <code>--delay-enroll</code>，把註冊延到服務第一次啟動；若採用這條路，先確認建映像時服務不會提前啟動、映像也不會保存 token。<strong>上線前，從同一張映像建立兩台測試 VM，確認同時在線且 ID 不同。</strong></p>
+<h2 id="references">官方參考</h2>
+<ul><li><a href="https://www.elastic.co/docs/reference/fleet/agent-command-reference">Elastic Agent CLI：status、install 與 delay-enroll</a></li><li><a href="https://www.elastic.co/docs/api/kibana/operation/operation-get-fleet-agents-agentid">Kibana Fleet API：依 ID 取得 Agent</a></li><li><a href="https://www.elastic.co/docs/reference/fleet/install-fleet-managed-elastic-agent">Install Fleet-managed Elastic Agents</a></li><li><a href="https://www.elastic.co/docs/reference/fleet/unenroll-elastic-agent">Unenroll Elastic Agents</a></li></ul></article><aside class="aside"><h2>本篇內容</h2><ul><li><a href="#identity-collision">01｜不是離線，是同一筆紀錄換了主機名</a></li><li><a href="#verify-agent-id">02｜先按 ID 查，不要只查 hostname</a></li><li><a href="#recover-clones">03｜先保住原機，再處理複製機</a></li><li><a href="#golden-image">04｜Golden Image 裝程式，第一次開機才註冊</a></li><li><a href="#references">官方參考</a></li></ul></aside></div></main>
+<footer class="foot"><div class="wrap"><span>Elastic 維運誌 · 繁體中文技術專欄</span><span>非 Elastic 官方網站。</span></div></footer></body></html>
